@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import Image from "next/image";
 
 /* ─── Types ─────────────────────────────────────────── */
@@ -42,6 +42,7 @@ const toBase64 = (file: File): Promise<string> =>
   });
 
 const token = () => localStorage.getItem("token") || "";
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 /** Whole-number % the offer takes off the actual price; 0 when there's no valid offer. */
 const offerPercent = (price: number, offerPrice: number): number =>
@@ -133,23 +134,23 @@ export default function Products() {
   const [variants, setVariants]     = useState<Variant[]>([{ ...BLANK_VARIANT(), isDefault: true }]);
   const api = process.env.NEXT_PUBLIC_API_URL;
 
-  const fetchProducts = useCallback(async () => {
-    try {
-      const res = await fetch(`${api}/product`, { headers: { Authorization: token() } });
-      const data = await res.json();
-      if (data.products) setProducts(data.products);
-    } catch (e) { console.error(e); }
+  // One load on mount. The abort cancels the throwaway first run React Strict
+  // Mode does in dev, so only one response per endpoint ever lands in state.
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const load = async (path: string, apply: (d: { products?: Product[]; categories?: Category[] }) => void) => {
+      try {
+        const res = await fetch(`${api}${path}`, { signal: ctrl.signal });
+        apply(await res.json());
+      } catch (e) {
+        if ((e as Error).name !== "AbortError") console.error(e);
+      }
+    };
+    // limit=0 = every product (backend default is 10).
+    load("/product?limit=0", d => d.products && setProducts(d.products));
+    load("/category", d => d.categories && setCategories(d.categories));
+    return () => ctrl.abort();
   }, [api]);
-
-  const fetchCategories = useCallback(async () => {
-    try {
-      const res = await fetch(`${api}/category`);
-      const data = await res.json();
-      if (data.categories) setCategories(data.categories);
-    } catch (e) { console.error(e); }
-  }, [api]);
-
-  useEffect(() => { fetchProducts(); fetchCategories(); }, [fetchProducts, fetchCategories]);
 
   /* ── Variant helpers ── */
   const addVariant = () => setVariants(v => [...v, BLANK_VARIANT()]);
@@ -171,6 +172,12 @@ export default function Products() {
   };
 
   const addImages = async (i: number, files: FileList) => {
+    // Cloudinary's free plan rejects images over 10 MB; catch it before upload.
+    const tooBig = Array.from(files).filter(f => f.size > MAX_IMAGE_BYTES);
+    if (tooBig.length) {
+      setError(`Too large (max 10 MB): ${tooBig.map(f => f.name).join(", ")}`);
+      return;
+    }
     const b64s = await Promise.all(Array.from(files).map(toBase64));
     setVariants(prev => prev.map((v, idx) =>
       idx === i ? { ...v, images: [...v.images, ...b64s] } : v
@@ -253,14 +260,18 @@ export default function Products() {
         headers: { "Content-Type": "application/json", Authorization: token() },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (!res.ok) { setError(data.error || "Failed"); return; }
+      // A 413 (payload too large) comes back as HTML, not JSON.
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || (res.status === 413 ? "Images too large in total. Upload fewer or smaller images." : `Save failed (HTTP ${res.status}).`));
+        return;
+      }
 
       // update local state directly — no extra fetch needed
       if (editId) {
         setProducts(prev => prev.map(p => p._id === editId ? data.product : p));
       } else {
-        setProducts(prev => [...prev, data.product]);
+        setProducts(prev => [data.product, ...prev]);
       }
       resetForm();
       setShowModal(false);
