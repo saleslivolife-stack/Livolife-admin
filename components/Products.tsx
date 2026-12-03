@@ -48,6 +48,13 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const offerPercent = (price: number, offerPrice: number): number =>
   offerPrice > 0 && offerPrice < price ? Math.round(((price - offerPrice) / price) * 100) : 0;
 
+/** Same rule as the storefront: sizes are stocked per size, else the variant's own stock. Negative/invalid = 0. */
+const qty = (n: unknown) => { const v = Number(n); return Number.isFinite(v) && v > 0 ? v : 0; };
+const variantStock = (v: { stock?: unknown; sizes?: { stock?: unknown }[] }): number =>
+  v.sizes?.length ? v.sizes.reduce((sum, s) => sum + qty(s.stock), 0) : qty(v.stock);
+const productStock = (variants?: Variant[]): number =>
+  (variants ?? []).reduce((sum, v) => sum + variantStock(v), 0);
+
 const colorMap: Record<string, string> = {
   "sage green": "#8a9a86",
   "sage": "#8a9a86",
@@ -389,6 +396,7 @@ export default function Products() {
             )}
             {filtered.map(p => {
               const def = p.variants?.find(v => v.isDefault) || p.variants?.[0];
+              const stock = productStock(p.variants);
               return (
                 <tr key={p._id} className="trow">
                   <td>
@@ -398,8 +406,14 @@ export default function Products() {
                         : <div style={{ width: 40, height: 40, borderRadius: 6, background: "#2A3C5F", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>📦</div>
                       }
                       <div>
-                        <div style={{ fontWeight: 600 }}>{p.name}</div>
+                        <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          {p.name}
+                          {stock <= 0 && (
+                            <span style={{ background: "rgba(239,68,68,0.15)", color: "#ef4444", borderRadius: 999, padding: "1px 8px", fontSize: 10, fontWeight: 700, textTransform: "uppercase" }}>Sold Out</span>
+                          )}
+                        </div>
                         {def && <PriceSummary price={Number(def.price)} offerPrice={Number(def.offerPrice) || 0} />}
+                        <div style={{ fontSize: 11, color: stock <= 0 ? "#ef4444" : "#7E93B4" }}>Stock: {stock}</div>
                       </div>
                     </div>
                   </td>
@@ -587,6 +601,7 @@ function VariantCard({
   onUpdateSize: (vi: number, si: number, field: keyof SizeEntry, value: string) => void;
   onRemoveSize: (vi: number, si: number) => void;
 }) {
+  const hasSizes = variant.sizes.length > 0;
   return (
     <div className={`variant-card${variant.isDefault ? " default" : ""}`}>
       {total > 1 && (
@@ -609,8 +624,20 @@ function VariantCard({
         </div>
         <div style={{ flex: "1 1 80px" }}>
           <Field label="Stock">
-            <input className="input" type="number" min="0" value={variant.stock} onChange={e => onUpdate(index, "stock", e.target.value)} placeholder="0" />
+            <input
+              className="input"
+              type="number"
+              min="0"
+              value={hasSizes ? "" : variant.stock}
+              onChange={e => onUpdate(index, "stock", e.target.value)}
+              placeholder={hasSizes ? "Set per size below" : "0"}
+              disabled={hasSizes}
+              style={hasSizes ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
+            />
           </Field>
+          <div style={{ fontSize: 11, color: "#5C7095", marginTop: 4 }}>
+            {hasSizes ? "Uses the size stock below." : "0 = Sold Out on the website."}
+          </div>
         </div>
       </div>
       <OfferHint price={Number(variant.price)} offerPrice={Number(variant.offerPrice)} />
@@ -642,7 +669,11 @@ function VariantCard({
           <span style={{ fontSize: 12, fontWeight: 600, color: "#E8EFF8" }}>Sizes</span>
           <button className="btn-sm" onClick={() => onAddSize(index)}>+ Add Size</button>
         </div>
-        {variant.sizes.length === 0 && (
+        {hasSizes ? (
+          <p style={{ fontSize: 11, color: "#5C7095", margin: "0 0 6px" }}>
+            Each size has its own stock. A size at 0 can&apos;t be picked on the website.
+          </p>
+        ) : (
           <p style={{ fontSize: 11, color: "#5C7095", margin: 0 }}>No sizes added</p>
         )}
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
