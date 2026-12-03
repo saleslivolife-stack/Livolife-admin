@@ -24,6 +24,8 @@ type Product = {
   taxRate?: number;
   variants: Variant[];
   isActive: boolean;
+  /** Manual "Sold Out" switch; independent of stock. */
+  forceSoldOut?: boolean;
 };
 
 type Category = { _id: string; name: string };
@@ -132,12 +134,15 @@ export default function Products() {
   const [editId, setEditId]         = useState<string | null>(null);
   const [error, setError]           = useState("");
   const [saving, setSaving]         = useState(false);
+  const [listError, setListError]   = useState("");
+  const [toggling, setToggling]     = useState<Record<string, boolean>>({});
 
   // form state
   const [name, setName]             = useState("");
   const [description, setDescription] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [taxRate, setTaxRate] = useState("0");
+  const [forceSoldOut, setForceSoldOut] = useState(false);
   const [variants, setVariants]     = useState<Variant[]>([{ ...BLANK_VARIANT(), isDefault: true }]);
   const api = process.env.NEXT_PUBLIC_API_URL;
 
@@ -217,7 +222,7 @@ export default function Products() {
 
   /* ── Reset ── */
   const resetForm = () => {
-    setName(""); setDescription(""); setCategoryId(""); setTaxRate("0");
+    setName(""); setDescription(""); setCategoryId(""); setTaxRate("0"); setForceSoldOut(false);
     setVariants([{ ...BLANK_VARIANT(), isDefault: true }]);
     setEditId(null); setError("");
   };
@@ -248,6 +253,7 @@ export default function Products() {
       name, description,
       category: categoryId || undefined,
       taxRate: Number(taxRate) || 0,
+      forceSoldOut,
       variants: variants.map(v => ({
         ...v,
         price: Number(v.price),
@@ -296,6 +302,7 @@ export default function Products() {
     setDescription(p.description);
     setCategoryId(p.category?._id || "");
     setTaxRate(String(p.taxRate ?? 0));
+    setForceSoldOut(!!p.forceSoldOut);
     setVariants(p.variants.map(v => ({
       ...v,
       price: String(v.price),
@@ -304,6 +311,34 @@ export default function Products() {
     })));
     setError("");
     setShowModal(true);
+  };
+
+  /* ── Sold Out toggle (row) ── */
+  // Optimistic: flip it locally, send only this field (stock is untouched),
+  // and roll back with a message if the save fails.
+  const setRowSoldOut = (id: string, value: boolean) =>
+    setProducts(prev => prev.map(p => p._id === id ? { ...p, forceSoldOut: value } : p));
+
+  const toggleSoldOut = async (p: Product) => {
+    const next = !p.forceSoldOut;
+    setListError("");
+    setToggling(prev => ({ ...prev, [p._id]: true }));
+    setRowSoldOut(p._id, next);
+    try {
+      const res = await fetch(`${api}/product/update/${p._id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: token() },
+        body: JSON.stringify({ forceSoldOut: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setRowSoldOut(p._id, !!data.product?.forceSoldOut);
+    } catch (e) {
+      setRowSoldOut(p._id, !next);
+      setListError(`Couldn't update "${p.name}": ${e instanceof Error && e.message !== "Failed to fetch" ? e.message : "network error"}.`);
+    } finally {
+      setToggling(prev => { const { [p._id]: _, ...rest } = prev; return rest; });
+    }
   };
 
   /* ── Delete ── */
@@ -339,6 +374,14 @@ export default function Products() {
         .color-dot{width:12px;height:12px;border-radius:50%;display:inline-block;margin-right:6px;border:1px solid #ffffff30;}
         .img-thumb{width:40px;height:40px;object-fit:cover;border-radius:6px;border:1px solid #2A3C5F;}
         .img-remove{position:absolute;top:-6px;right:-6px;background:#ef4444;color:#fff;border:none;border-radius:50%;width:18px;height:18px;font-size:10px;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+        .toggle{position:relative;display:inline-block;width:38px;height:22px;flex-shrink:0;}
+        .toggle input{opacity:0;width:0;height:0;}
+        .toggle-slider{position:absolute;inset:0;background:#2A3C5F;border-radius:22px;cursor:pointer;transition:.2s;}
+        .toggle-slider:before{content:'';position:absolute;height:16px;width:16px;left:3px;bottom:3px;background:#7E93B4;border-radius:50%;transition:.2s;}
+        .toggle input:checked + .toggle-slider{background:#ef4444;}
+        .toggle input:checked + .toggle-slider:before{transform:translateX(16px);background:#fff;}
+        .toggle input:disabled + .toggle-slider{opacity:.5;cursor:wait;}
+        .toggle input:focus-visible + .toggle-slider{outline:2px solid #E8EFF8;outline-offset:2px;}
         .modal-card{scrollbar-width:none;-ms-overflow-style:none;}
         .modal-card::-webkit-scrollbar{display:none;}
         
@@ -380,6 +423,8 @@ export default function Products() {
       {/* Search */}
       <input className="input" style={{ marginBottom: 20, width: "100%" }} placeholder="Search products…" value={search} onChange={e => setSearch(e.target.value)} />
 
+      {listError && <div className="err">{listError}</div>}
+
       {/* Table */}
       <div className="card ptable-wrap" style={{ overflowX: "auto", overflowY: "hidden", width: "100%" }}>
         <table className="ptable" style={{ width: "100%", borderCollapse: "collapse", minWidth: "600px" }}>
@@ -408,7 +453,7 @@ export default function Products() {
                       <div>
                         <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                           {p.name}
-                          {stock <= 0 && (
+                          {(p.forceSoldOut || stock <= 0) && (
                             <span style={{ background: "rgba(239,68,68,0.15)", color: "#ef4444", borderRadius: 999, padding: "1px 8px", fontSize: 10, fontWeight: 700, textTransform: "uppercase" }}>Sold Out</span>
                           )}
                         </div>
@@ -448,7 +493,12 @@ export default function Products() {
                     </div>
                   </td>
                   <td className="row-actions">
-                    <div style={{ display: "flex", gap: 8 }}>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <SoldOutSwitch
+                        checked={!!p.forceSoldOut}
+                        disabled={!!toggling[p._id]}
+                        onChange={() => toggleSoldOut(p)}
+                      />
                       <button className="btn-ghost" onClick={() => handleEdit(p)}>Edit</button>
                       <button className="btn-ghost" onClick={() => remove(p._id)}>Delete</button>
                     </div>
@@ -503,6 +553,12 @@ export default function Products() {
                   Added on top of the price at checkout. Prices are stored and shown excluding GST.
                 </div>
               </Field>
+              <div>
+                <SoldOutSwitch checked={forceSoldOut} onChange={() => setForceSoldOut(v => !v)} />
+                <div style={{ fontSize: 11, color: "#5C7095", marginTop: 4 }}>
+                  Shows the product as Sold Out on the website whatever the stock. Turning it off restores the stock below.
+                </div>
+              </div>
             </div>
 
             {/* Variants */}
@@ -581,6 +637,19 @@ function OfferHint({ price, offerPrice }: { price: number; offerPrice: number })
     <div style={{ fontSize: 11, color: "#22c55e", marginBottom: 10 }}>
       {pct}% off — customers save ₹{Math.round((price - offerPrice) * 100) / 100}
     </div>
+  );
+}
+
+/* ─── Sold Out switch ────────────────────────────────── */
+function SoldOutSwitch({ checked, disabled, onChange }: { checked: boolean; disabled?: boolean; onChange: () => void }) {
+  return (
+    <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12, color: checked ? "#ef4444" : "#7E93B4", cursor: disabled ? "wait" : "pointer", whiteSpace: "nowrap" }}>
+      <span className="toggle">
+        <input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={onChange} aria-label="Sold Out" />
+        <span className="toggle-slider" />
+      </span>
+      Sold Out
+    </label>
   );
 }
 
