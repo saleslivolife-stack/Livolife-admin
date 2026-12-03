@@ -220,6 +220,16 @@ export default function Products() {
     ));
   };
 
+  // Medical items are sold by quantity, not size: drop every size row and keep
+  // their total as the variant's own stock so nothing goes to 0 by surprise.
+  const clearSizes = (vi: number) => {
+    setVariants(prev => prev.map((v, idx) => {
+      if (idx !== vi) return v;
+      const sizeTotal = v.sizes.reduce((sum, s) => sum + qty(s.stock), 0);
+      return { ...v, sizes: [], stock: qty(v.stock) > 0 ? v.stock : String(sizeTotal) };
+    }));
+  };
+
   /* ── Reset ── */
   const resetForm = () => {
     setName(""); setDescription(""); setCategoryId(""); setTaxRate("0"); setForceSoldOut(false);
@@ -258,7 +268,11 @@ export default function Products() {
         ...v,
         price: Number(v.price),
         offerPrice: Number(v.offerPrice) || 0,
-        stock: Number(v.stock),
+        stock: qty(v.stock),
+        // Blank size rows would otherwise save as a nameless size with 0 stock.
+        sizes: v.sizes
+          .filter(s => s.size.trim())
+          .map(s => ({ size: s.size.trim(), stock: qty(s.stock) })),
       })),
     };
 
@@ -307,7 +321,8 @@ export default function Products() {
       ...v,
       price: String(v.price),
       offerPrice: Number(v.offerPrice) > 0 ? String(v.offerPrice) : "",
-      stock: String(v.stock),
+      stock: String(v.stock ?? 0),
+      sizes: (v.sizes ?? []).map(s => ({ size: s.size ?? "", stock: String(s.stock ?? 0) })),
     })));
     setError("");
     setShowModal(true);
@@ -584,6 +599,7 @@ export default function Products() {
                   onAddSize={addSize}
                   onUpdateSize={updateSize}
                   onRemoveSize={removeSize}
+                  onClearSizes={clearSizes}
                 />
               ))}
             </div>
@@ -656,7 +672,7 @@ function SoldOutSwitch({ checked, disabled, onChange }: { checked: boolean; disa
 /* ─── VariantCard ────────────────────────────────────── */
 function VariantCard({
   variant, index, total, onUpdate, onRemove, onSetDefault, onAddImages, onRemoveImage,
-  onAddSize, onUpdateSize, onRemoveSize,
+  onAddSize, onUpdateSize, onRemoveSize, onClearSizes,
 }: {
   variant: Variant;
   index: number;
@@ -669,6 +685,7 @@ function VariantCard({
   onAddSize: (vi: number) => void;
   onUpdateSize: (vi: number, si: number, field: keyof SizeEntry, value: string) => void;
   onRemoveSize: (vi: number, si: number) => void;
+  onClearSizes: (vi: number) => void;
 }) {
   const hasSizes = variant.sizes.length > 0;
   return (
@@ -697,15 +714,16 @@ function VariantCard({
               className="input"
               type="number"
               min="0"
-              value={hasSizes ? "" : variant.stock}
+              step="1"
+              value={variant.stock}
               onChange={e => onUpdate(index, "stock", e.target.value)}
-              placeholder={hasSizes ? "Set per size below" : "0"}
-              disabled={hasSizes}
-              style={hasSizes ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
+              placeholder="0"
             />
           </Field>
           <div style={{ fontSize: 11, color: "#5C7095", marginTop: 4 }}>
-            {hasSizes ? "Uses the size stock below." : "0 = Sold Out on the website."}
+            {hasSizes
+              ? "The website uses the size stock below. Remove sizes to sell by this quantity."
+              : "0 = Sold Out on the website."}
           </div>
         </div>
       </div>
@@ -736,14 +754,19 @@ function VariantCard({
       <div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
           <span style={{ fontSize: 12, fontWeight: 600, color: "#E8EFF8" }}>Sizes</span>
-          <button className="btn-sm" onClick={() => onAddSize(index)}>+ Add Size</button>
+          <div style={{ display: "flex", gap: 6 }}>
+            {hasSizes && (
+              <button className="btn-sm" type="button" onClick={() => onClearSizes(index)}>Remove sizes</button>
+            )}
+            <button className="btn-sm" type="button" onClick={() => onAddSize(index)}>+ Add Size</button>
+          </div>
         </div>
         {hasSizes ? (
           <p style={{ fontSize: 11, color: "#5C7095", margin: "0 0 6px" }}>
             Each size has its own stock. A size at 0 can&apos;t be picked on the website.
           </p>
         ) : (
-          <p style={{ fontSize: 11, color: "#5C7095", margin: 0 }}>No sizes added</p>
+          <p style={{ fontSize: 11, color: "#5C7095", margin: 0 }}>No sizes. Stock above is used (best for medical items).</p>
         )}
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {variant.sizes.map((s, si) => (
