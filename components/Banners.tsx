@@ -22,13 +22,20 @@ export default function Banners() {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  // Order last confirmed by the backend; differs from `banners` while unsaved.
+  const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [status, setStatus] = useState<{ kind: "ok" | "warn" | "error"; text: string } | null>(null);
+  const dirty = banners.map(b => b._id).join() !== savedIds.join();
   const api = process.env.NEXT_PUBLIC_API_URL 
 
   const fetchBanners = useCallback(async () => {
     try {
-      const res = await fetch(`${api}/banner`);
+      const res = await fetch(`${api}/banner`, { cache: "no-store" });
       const data = await res.json();
-      if (data.banners) setBanners(data.banners);
+      if (data.banners) {
+        setBanners(data.banners);
+        setSavedIds(data.banners.map((b: Banner) => b._id));
+      }
     } catch (err) {
       console.error(err);
     }
@@ -71,6 +78,7 @@ export default function Banners() {
       if (res.ok) {
         const data = await res.json();
         setBanners(prev => [...prev, data.banner]);
+        setSavedIds(prev => [...prev, data.banner._id]);
         setDesktopImage("");
         setMobileImage("");
         setShowModal(false);
@@ -91,32 +99,53 @@ export default function Banners() {
       method: "DELETE",
       headers: { Authorization: token },
     });
-    if (res.ok) setBanners(prev => prev.filter(b => b._id !== id));
+    if (res.ok) {
+      setBanners(prev => prev.filter(b => b._id !== id));
+      setSavedIds(prev => prev.filter(x => x !== id));
+    }
   };
 
-  // Move the banner at `from` to `to`, then save the whole list as order 1, 2, 3...
-  // Blocked while a save is in flight so concurrent drops can't mix up the numbers.
-  const reorder = async (from: number, to: number) => {
+  // Move the banner at `from` to `to` locally; "Save Order" persists it.
+  const reorder = (from: number, to: number) => {
     if (saving || from === to || to < 0 || to >= banners.length) return;
-    const prev = banners;
     const next = [...banners];
     next.splice(to, 0, next.splice(from, 1)[0]);
     setBanners(next);
+    setStatus(null);
+  };
+
+  // Saves the on-screen order as 1, 2, 3... then reloads from the backend so
+  // the list shows what is actually stored.
+  const saveOrder = async () => {
+    if (saving || !dirty) return;
     setSaving(true);
+    setStatus(null);
     try {
       const token = localStorage.getItem("token") || "";
       const res = await fetch(`${api}/banner/reorder`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", Authorization: token },
-        body: JSON.stringify({ ids: next.map(b => b._id) }),
+        body: JSON.stringify({ ids: banners.map(b => b._id) }),
       });
-      if (!res.ok) throw new Error((await res.json()).error || "Failed to reorder");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Save failed (HTTP ${res.status})`);
+      setStatus(
+        data.revalidated
+          ? { kind: "ok", text: "Order saved. The homepage now shows this order." }
+          : { kind: "warn", text: "Order saved, but the homepage could not be refreshed now. It will update within 10 minutes." }
+      );
     } catch (err) {
-      setBanners(prev);
-      alert(err instanceof Error ? err.message : "Failed to reorder banners");
+      setStatus({ kind: "error", text: err instanceof Error ? err.message : "Failed to save banner order" });
     } finally {
+      await fetchBanners();
       setSaving(false);
     }
+  };
+
+  const resetOrder = () => {
+    const byId = new Map(banners.map(b => [b._id, b]));
+    setBanners(savedIds.map(id => byId.get(id)).filter((b): b is Banner => !!b));
+    setStatus(null);
   };
 
   const endDrag = () => { setDragIndex(null); setOverIndex(null); };
@@ -184,9 +213,22 @@ export default function Banners() {
 
       {/* Banner list */}
       {banners.length > 1 && (
-        <p style={{ fontSize: 12, color: "#5C7095", margin: "0 0 -8px 0" }}>
-          {saving ? "Saving order…" : "Drag ⠿ to reorder. Banner 1 shows first on the homepage."}
-        </p>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, margin: "0 0 -8px 0" }}>
+          <p style={{ fontSize: 12, color: "#5C7095", margin: 0 }}>
+            {saving ? "Saving order…" : dirty ? "Order changed. Save it to update the homepage." : "Drag ⠿ to reorder. Banner 1 shows first on the homepage."}
+          </p>
+          {dirty && (
+            <div style={{ display: "flex", gap: 8 }}>
+              <button className="btn-ghost btn-move" onClick={resetOrder} disabled={saving}>Reset</button>
+              <button className="btn-primary" onClick={saveOrder} disabled={saving}>{saving ? "Saving…" : "Save Order"}</button>
+            </div>
+          )}
+        </div>
+      )}
+      {status && (
+        <div role="status" style={{ marginTop: 16, padding: "10px 14px", borderRadius: 8, fontSize: 13, border: "1px solid", ...(status.kind === "ok" ? { color: "#4ADE80", borderColor: "#4ADE8055", background: "#4ADE8014" } : status.kind === "warn" ? { color: "#FBBF24", borderColor: "#FBBF2455", background: "#FBBF2414" } : { color: "#F87171", borderColor: "#F8717155", background: "#F8717114" }) }}>
+          {status.text}
+        </div>
       )}
       <div className={`banner-list${saving ? " saving" : ""}`} style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 24, width: "100%" }}>
         {banners.map((banner, index) => (
