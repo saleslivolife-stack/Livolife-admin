@@ -7,6 +7,7 @@ type Banner = {
   desktopImage: string;
   mobileImage: string;
   isActive: boolean;
+  order?: number;
 };
 
 type FieldProps = { label: string; children: ReactNode };
@@ -89,6 +90,28 @@ export default function Banners() {
     if (res.ok) setBanners(prev => prev.filter(b => b._id !== id));
   };
 
+  // Swap with the neighbour, then save the whole list as order 1, 2, 3...
+  const move = async (index: number, dir: -1 | 1) => {
+    const target = index + dir;
+    if (target < 0 || target >= banners.length) return;
+    const prev = banners;
+    const next = [...banners];
+    [next[index], next[target]] = [next[target], next[index]];
+    setBanners(next);
+    try {
+      const token = localStorage.getItem("token") || "";
+      const res = await fetch(`${api}/banner/reorder`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: token },
+        body: JSON.stringify({ ids: next.map(b => b._id) }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error || "Failed to reorder");
+    } catch (err) {
+      setBanners(prev);
+      alert(err instanceof Error ? err.message : "Failed to reorder banners");
+    }
+  };
+
   return (
     <div>
       <style>{`
@@ -98,6 +121,8 @@ export default function Banners() {
         .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
         .btn-ghost { background: transparent; color: #7E93B4; border: 1px solid #2A3C5F; border-radius: 8px; padding: 6px 12px; font-size: 12px; cursor: pointer; transition: all 0.2s ease; }
         .btn-ghost:hover { color: #ef4444; border-color: #ef444440; }
+        .btn-move:hover { color: #E8EFF8; border-color: #2F4E86; }
+        .btn-move:disabled { opacity: 0.3; cursor: not-allowed; }
         .overlay { position: fixed; inset: 0; background: #000000aa; display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; overflow-y: auto; }
         .toggle { position: relative; width: 38px; height: 22px; }
         .toggle input { opacity: 0; width: 0; height: 0; }
@@ -125,6 +150,7 @@ export default function Banners() {
           .banner-preview-item.mobile .banner-preview-image { width: 74px !important; height: 110px !important; }
           .banner-actions { margin-left: 0 !important; }
           .banner-actions .btn-ghost { width: 100%; padding: 10px 12px; }
+          .banner-actions .btn-move { width: auto; flex: 1; }
           .overlay { padding: 12px; align-items: flex-start; }
           .modal-actions { flex-direction: column-reverse; }
           .modal-actions button { width: 100%; padding: 12px; }
@@ -143,10 +169,13 @@ export default function Banners() {
 
       {/* Banner list */}
       <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 24, width: "100%" }}>
-        {banners.map((banner) => (
+        {banners.map((banner, index) => (
           <div key={banner._id} className="card banner-card" style={{ overflow: "hidden", opacity: banner.isActive ? 1 : 0.5, display: "flex", padding: 16, justifyContent: "space-between", alignItems: "center" }}>
             {/* Banner previews */}
             <div className="banner-preview-wrapper">
+              <div title="Display order on the storefront" style={{ minWidth: 32, height: 32, borderRadius: 8, background: "#2F4E86", color: "#fff", fontWeight: 700, fontSize: 14, display: "flex", alignItems: "center", justifyContent: "center", alignSelf: "center" }}>
+                {index + 1}
+              </div>
               {/* Desktop preview */}
               <div className="banner-preview-item desktop">
                 <span className="banner-preview-label">Desktop</span>
@@ -166,7 +195,8 @@ export default function Banners() {
 
             {/* Actions */}
             <div className="banner-actions" style={{ display: "flex", alignItems: "center", gap: 16, marginLeft: 16, flexWrap: "wrap", justifyContent: "flex-end" }}>
-
+              <button className="btn-ghost btn-move" aria-label="Move up" disabled={index === 0} onClick={() => move(index, -1)}>▲</button>
+              <button className="btn-ghost btn-move" aria-label="Move down" disabled={index === banners.length - 1} onClick={() => move(index, 1)}>▼</button>
               <button className="btn-ghost" onClick={() => remove(banner._id)}>Delete</button>
             </div>
           </div>
