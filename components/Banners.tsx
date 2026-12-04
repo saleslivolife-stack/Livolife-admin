@@ -24,7 +24,7 @@ export default function Banners() {
   const [saving, setSaving] = useState(false);
   // Order last confirmed by the backend; differs from `banners` while unsaved.
   const [savedIds, setSavedIds] = useState<string[]>([]);
-  const [status, setStatus] = useState<{ kind: "ok" | "warn" | "error"; text: string } | null>(null);
+  const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const dirty = banners.map(b => b._id).join() !== savedIds.join();
   const api = process.env.NEXT_PUBLIC_API_URL 
 
@@ -129,11 +129,7 @@ export default function Banners() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Save failed (HTTP ${res.status})`);
-      setStatus(
-        data.revalidated
-          ? { kind: "ok", text: "Order saved. The homepage now shows this order." }
-          : { kind: "warn", text: "Order saved, but the homepage could not be refreshed now. It will update within 10 minutes." }
-      );
+      setStatus({ kind: "ok", text: "Order saved. The homepage will show banners in this order." });
     } catch (err) {
       setStatus({ kind: "error", text: err instanceof Error ? err.message : "Failed to save banner order" });
     } finally {
@@ -226,7 +222,7 @@ export default function Banners() {
         </div>
       )}
       {status && (
-        <div role="status" style={{ marginTop: 16, padding: "10px 14px", borderRadius: 8, fontSize: 13, border: "1px solid", ...(status.kind === "ok" ? { color: "#4ADE80", borderColor: "#4ADE8055", background: "#4ADE8014" } : status.kind === "warn" ? { color: "#FBBF24", borderColor: "#FBBF2455", background: "#FBBF2414" } : { color: "#F87171", borderColor: "#F8717155", background: "#F8717114" }) }}>
+        <div role="status" style={{ marginTop: 16, padding: "10px 14px", borderRadius: 8, fontSize: 13, border: "1px solid", ...(status.kind === "ok" ? { color: "#4ADE80", borderColor: "#4ADE8055", background: "#4ADE8014" } : { color: "#F87171", borderColor: "#F8717155", background: "#F8717114" }) }}>
           {status.text}
         </div>
       )}
