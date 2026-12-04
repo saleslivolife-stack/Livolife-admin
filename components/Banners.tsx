@@ -311,7 +311,7 @@ export default function Banners() {
                   ) : (
                     <div style={{ padding: "30px 0" }}>
                       <div style={{ fontSize: 13, color: "#7E93B4", fontWeight: 500 }}>📁 Click to upload desktop image</div>
-                      <div style={{ fontSize: 11, color: "#5C7095", marginTop: 6 }}>Recommended: 1920x400px</div>
+                      <div style={{ fontSize: 11, color: "#5C7095", marginTop: 6 }}>Recommended: 2100x900px (21:9, fills the homepage frame)</div>
                     </div>
                   )}
                   <input className="upload-input" type="file" accept="image/*" onChange={(e) => handleFile(e, "desktop")} />
@@ -336,7 +336,7 @@ export default function Banners() {
                   ) : (
                     <div style={{ padding: "30px 0" }}>
                       <div style={{ fontSize: 13, color: "#7E93B4", fontWeight: 500 }}>📱 Click to upload mobile image</div>
-                      <div style={{ fontSize: 11, color: "#5C7095", marginTop: 6 }}>Recommended: 540x600px</div>
+                      <div style={{ fontSize: 11, color: "#5C7095", marginTop: 6 }}>Recommended: 1600x900px (16:9, fills the phone frame)</div>
                     </div>
                   )}
                   <input className="upload-input" type="file" accept="image/*" onChange={(e) => handleFile(e, "mobile")} />
