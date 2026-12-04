@@ -18,6 +18,10 @@ export default function Banners() {
   const [desktopImage, setDesktopImage] = useState("");
   const [mobileImage, setMobileImage] = useState("");
   const [loading, setLoading] = useState(false);
+  // Reorder state: which card is being dragged / hovered, and whether a save is in flight.
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [overIndex, setOverIndex] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
   const api = process.env.NEXT_PUBLIC_API_URL 
 
   const fetchBanners = useCallback(async () => {
@@ -90,14 +94,15 @@ export default function Banners() {
     if (res.ok) setBanners(prev => prev.filter(b => b._id !== id));
   };
 
-  // Swap with the neighbour, then save the whole list as order 1, 2, 3...
-  const move = async (index: number, dir: -1 | 1) => {
-    const target = index + dir;
-    if (target < 0 || target >= banners.length) return;
+  // Move the banner at `from` to `to`, then save the whole list as order 1, 2, 3...
+  // Blocked while a save is in flight so concurrent drops can't mix up the numbers.
+  const reorder = async (from: number, to: number) => {
+    if (saving || from === to || to < 0 || to >= banners.length) return;
     const prev = banners;
     const next = [...banners];
-    [next[index], next[target]] = [next[target], next[index]];
+    next.splice(to, 0, next.splice(from, 1)[0]);
     setBanners(next);
+    setSaving(true);
     try {
       const token = localStorage.getItem("token") || "";
       const res = await fetch(`${api}/banner/reorder`, {
@@ -109,8 +114,12 @@ export default function Banners() {
     } catch (err) {
       setBanners(prev);
       alert(err instanceof Error ? err.message : "Failed to reorder banners");
+    } finally {
+      setSaving(false);
     }
   };
+
+  const endDrag = () => { setDragIndex(null); setOverIndex(null); };
 
   return (
     <div>
@@ -123,6 +132,12 @@ export default function Banners() {
         .btn-ghost:hover { color: #ef4444; border-color: #ef444440; }
         .btn-move:hover { color: #E8EFF8; border-color: #2F4E86; }
         .btn-move:disabled { opacity: 0.3; cursor: not-allowed; }
+        .banner-card { transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, opacity 0.15s ease; }
+        .banner-card.dragging { opacity: 0.35 !important; }
+        .banner-card.drop-target { border-color: #4C7BD9; box-shadow: 0 0 0 2px #4C7BD966; transform: scale(1.01); }
+        .drag-handle { cursor: grab; color: #7E93B4; font-size: 18px; line-height: 1; padding: 4px 2px; user-select: none; align-self: center; }
+        .drag-handle:active { cursor: grabbing; }
+        .banner-list.saving .drag-handle { cursor: progress; opacity: 0.4; }
         .overlay { position: fixed; inset: 0; background: #000000aa; display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px; overflow-y: auto; }
         .toggle { position: relative; width: 38px; height: 22px; }
         .toggle input { opacity: 0; width: 0; height: 0; }
@@ -168,11 +183,39 @@ export default function Banners() {
       </div>
 
       {/* Banner list */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 24, width: "100%" }}>
+      {banners.length > 1 && (
+        <p style={{ fontSize: 12, color: "#5C7095", margin: "0 0 -8px 0" }}>
+          {saving ? "Saving order…" : "Drag ⠿ to reorder. Banner 1 shows first on the homepage."}
+        </p>
+      )}
+      <div className={`banner-list${saving ? " saving" : ""}`} style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 24, width: "100%" }}>
         {banners.map((banner, index) => (
-          <div key={banner._id} className="card banner-card" style={{ overflow: "hidden", opacity: banner.isActive ? 1 : 0.5, display: "flex", padding: 16, justifyContent: "space-between", alignItems: "center" }}>
+          <div
+            key={banner._id}
+            className={`card banner-card${dragIndex === index ? " dragging" : ""}${overIndex === index && dragIndex !== null && dragIndex !== index ? " drop-target" : ""}`}
+            draggable={!saving}
+            onDragStart={(e) => {
+              if (saving) return e.preventDefault();
+              setDragIndex(index);
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", String(index)); // Firefox needs data set to start a drag
+            }}
+            onDragOver={(e) => {
+              if (dragIndex === null) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              if (overIndex !== index) setOverIndex(index);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragIndex !== null) reorder(dragIndex, index);
+              endDrag();
+            }}
+            onDragEnd={endDrag}
+            style={{ overflow: "hidden", opacity: banner.isActive ? 1 : 0.5, display: "flex", padding: 16, justifyContent: "space-between", alignItems: "center" }}>
             {/* Banner previews */}
             <div className="banner-preview-wrapper">
+              <span className="drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span>
               <div title="Display order on the storefront" style={{ minWidth: 32, height: 32, borderRadius: 8, background: "#2F4E86", color: "#fff", fontWeight: 700, fontSize: 14, display: "flex", alignItems: "center", justifyContent: "center", alignSelf: "center" }}>
                 {index + 1}
               </div>
@@ -180,7 +223,7 @@ export default function Banners() {
               <div className="banner-preview-item desktop">
                 <span className="banner-preview-label">Desktop</span>
                 <div className="banner-preview-image" style={{ width: "240px", height: "120px" }}>
-                  <Image src={banner.desktopImage} alt="desktop banner" width={240} height={120} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  <Image src={banner.desktopImage} alt="desktop banner" draggable={false} width={240} height={120} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 </div>
               </div>
 
@@ -188,15 +231,15 @@ export default function Banners() {
               <div className="banner-preview-item mobile">
                 <span className="banner-preview-label">Mobile</span>
                 <div className="banner-preview-image" style={{ width: "80px", height: "120px" }}>
-                  <Image src={banner.mobileImage} alt="mobile banner" width={80} height={120} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  <Image src={banner.mobileImage} alt="mobile banner" draggable={false} width={80} height={120} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 </div>
               </div>
             </div>
 
             {/* Actions */}
             <div className="banner-actions" style={{ display: "flex", alignItems: "center", gap: 16, marginLeft: 16, flexWrap: "wrap", justifyContent: "flex-end" }}>
-              <button className="btn-ghost btn-move" aria-label="Move up" disabled={index === 0} onClick={() => move(index, -1)}>▲</button>
-              <button className="btn-ghost btn-move" aria-label="Move down" disabled={index === banners.length - 1} onClick={() => move(index, 1)}>▼</button>
+              <button className="btn-ghost btn-move" aria-label="Move up" disabled={saving || index === 0} onClick={() => reorder(index, index - 1)}>▲</button>
+              <button className="btn-ghost btn-move" aria-label="Move down" disabled={saving || index === banners.length - 1} onClick={() => reorder(index, index + 1)}>▼</button>
               <button className="btn-ghost" onClick={() => remove(banner._id)}>Delete</button>
             </div>
           </div>
