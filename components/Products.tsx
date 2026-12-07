@@ -24,7 +24,7 @@ type Product = {
   taxRate?: number;
   variants: Variant[];
   isActive: boolean;
-  /** Manual "Sold Out" switch; independent of stock. */
+  /** The only thing that makes a product Sold Out on the website. */
   forceSoldOut?: boolean;
 };
 
@@ -50,7 +50,7 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const offerPercent = (price: number, offerPrice: number): number =>
   offerPrice > 0 && offerPrice < price ? Math.round(((price - offerPrice) / price) * 100) : 0;
 
-/** Same rule as the storefront: sizes are stocked per size, else the variant's own stock. Negative/invalid = 0. */
+/** Total stock for the admin list (internal count; never drives Sold Out). Negative/invalid = 0. */
 const qty = (n: unknown) => { const v = Number(n); return Number.isFinite(v) && v > 0 ? v : 0; };
 const variantStock = (v: { stock?: unknown; sizes?: { stock?: unknown }[] }): number =>
   v.sizes?.length ? v.sizes.reduce((sum, s) => sum + qty(s.stock), 0) : qty(v.stock);
@@ -468,12 +468,12 @@ export default function Products() {
                       <div>
                         <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                           {p.name}
-                          {(p.forceSoldOut || stock <= 0) && (
+                          {p.forceSoldOut && (
                             <span style={{ background: "rgba(239,68,68,0.15)", color: "#ef4444", borderRadius: 999, padding: "1px 8px", fontSize: 10, fontWeight: 700, textTransform: "uppercase" }}>Sold Out</span>
                           )}
                         </div>
                         {def && <PriceSummary price={Number(def.price)} offerPrice={Number(def.offerPrice) || 0} />}
-                        <div style={{ fontSize: 11, color: stock <= 0 ? "#ef4444" : "#7E93B4" }}>Stock: {stock}</div>
+                        <div style={{ fontSize: 11, color: "#7E93B4" }}>Stock: {stock} (internal only)</div>
                       </div>
                     </div>
                   </td>
@@ -571,7 +571,7 @@ export default function Products() {
               <div>
                 <SoldOutSwitch checked={forceSoldOut} onChange={() => setForceSoldOut(v => !v)} />
                 <div style={{ fontSize: 11, color: "#5C7095", marginTop: 4 }}>
-                  Shows the product as Sold Out on the website whatever the stock. Turning it off restores the stock below.
+                  ON: Sold Out on the website and can't be added to cart. OFF: available to buy, whatever the stock numbers say.
                 </div>
               </div>
             </div>
@@ -722,8 +722,8 @@ function VariantCard({
           </Field>
           <div style={{ fontSize: 11, color: "#5C7095", marginTop: 4 }}>
             {hasSizes
-              ? "The website uses the size stock below. Remove sizes to sell by this quantity."
-              : "0 = Sold Out on the website."}
+              ? "Sizes below carry their own stock count."
+              : "Internal count only. Never shown to customers and never makes the product Sold Out."}
           </div>
         </div>
       </div>
@@ -763,10 +763,10 @@ function VariantCard({
         </div>
         {hasSizes ? (
           <p style={{ fontSize: 11, color: "#5C7095", margin: "0 0 6px" }}>
-            Each size has its own stock. A size at 0 can&apos;t be picked on the website.
+            Each size has its own stock (internal only). Every size stays selectable on the website.
           </p>
         ) : (
-          <p style={{ fontSize: 11, color: "#5C7095", margin: 0 }}>No sizes. Stock above is used (best for medical items).</p>
+          <p style={{ fontSize: 11, color: "#5C7095", margin: 0 }}>No sizes (best for medical items).</p>
         )}
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {variant.sizes.map((s, si) => (
