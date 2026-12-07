@@ -3,14 +3,13 @@ import { useState, useEffect } from "react";
 import Image from "next/image";
 
 /* ─── Types ─────────────────────────────────────────── */
-type SizeEntry = { size: string; stock: string };
+type SizeEntry = { size: string };
 
 type Variant = {
   _id?: string;
   color: string;
   price: string;          // actual price
   offerPrice: string;     // optional; "" = no offer
-  stock: string;
   sizes: SizeEntry[];
   images: string[];       // base64 previews / stored URLs
   isDefault: boolean;
@@ -31,7 +30,7 @@ type Product = {
 type Category = { _id: string; name: string };
 
 const BLANK_VARIANT = (): Variant => ({
-  color: "", price: "", offerPrice: "", stock: "0", sizes: [], images: [], isDefault: false,
+  color: "", price: "", offerPrice: "", sizes: [], images: [], isDefault: false,
 });
 
 /* ─── Helpers ────────────────────────────────────────── */
@@ -50,12 +49,6 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const offerPercent = (price: number, offerPrice: number): number =>
   offerPrice > 0 && offerPrice < price ? Math.round(((price - offerPrice) / price) * 100) : 0;
 
-/** Total stock for the admin list (internal count; never drives Sold Out). Negative/invalid = 0. */
-const qty = (n: unknown) => { const v = Number(n); return Number.isFinite(v) && v > 0 ? v : 0; };
-const variantStock = (v: { stock?: unknown; sizes?: { stock?: unknown }[] }): number =>
-  v.sizes?.length ? v.sizes.reduce((sum, s) => sum + qty(s.stock), 0) : qty(v.stock);
-const productStock = (variants?: Variant[]): number =>
-  (variants ?? []).reduce((sum, v) => sum + variantStock(v), 0);
 
 const colorMap: Record<string, string> = {
   "sage green": "#8a9a86",
@@ -204,7 +197,7 @@ export default function Products() {
 
   const addSize = (vi: number) => {
     setVariants(prev => prev.map((v, idx) =>
-      idx === vi ? { ...v, sizes: [...v.sizes, { size: "", stock: "0" }] } : v
+      idx === vi ? { ...v, sizes: [...v.sizes, { size: "" }] } : v
     ));
   };
 
@@ -220,14 +213,9 @@ export default function Products() {
     ));
   };
 
-  // Medical items are sold by quantity, not size: drop every size row and keep
-  // their total as the variant's own stock so nothing goes to 0 by surprise.
+  // Medical items have no sizes: drop every size row.
   const clearSizes = (vi: number) => {
-    setVariants(prev => prev.map((v, idx) => {
-      if (idx !== vi) return v;
-      const sizeTotal = v.sizes.reduce((sum, s) => sum + qty(s.stock), 0);
-      return { ...v, sizes: [], stock: qty(v.stock) > 0 ? v.stock : String(sizeTotal) };
-    }));
+    setVariants(prev => prev.map((v, idx) => idx === vi ? { ...v, sizes: [] } : v));
   };
 
   /* ── Reset ── */
@@ -268,11 +256,11 @@ export default function Products() {
         ...v,
         price: Number(v.price),
         offerPrice: Number(v.offerPrice) || 0,
-        stock: qty(v.stock),
-        // Blank size rows would otherwise save as a nameless size with 0 stock.
+        // No stock is sent: the server keeps whatever count is already stored.
+        // Blank size rows would otherwise save as a nameless size.
         sizes: v.sizes
           .filter(s => s.size.trim())
-          .map(s => ({ size: s.size.trim(), stock: qty(s.stock) })),
+          .map(s => ({ size: s.size.trim() })),
       })),
     };
 
@@ -317,19 +305,22 @@ export default function Products() {
     setCategoryId(p.category?._id || "");
     setTaxRate(String(p.taxRate ?? 0));
     setForceSoldOut(!!p.forceSoldOut);
+    // Built field by field so the stored stock never rides along in the form.
     setVariants(p.variants.map(v => ({
-      ...v,
+      _id: v._id,
+      color: v.color ?? "",
       price: String(v.price),
       offerPrice: Number(v.offerPrice) > 0 ? String(v.offerPrice) : "",
-      stock: String(v.stock ?? 0),
-      sizes: (v.sizes ?? []).map(s => ({ size: s.size ?? "", stock: String(s.stock ?? 0) })),
+      sizes: (v.sizes ?? []).map(s => ({ size: s.size ?? "" })),
+      images: v.images ?? [],
+      isDefault: !!v.isDefault,
     })));
     setError("");
     setShowModal(true);
   };
 
   /* ── Sold Out toggle (row) ── */
-  // Optimistic: flip it locally, send only this field (stock is untouched),
+  // Optimistic: flip it locally, send only this field,
   // and roll back with a message if the save fails.
   const setRowSoldOut = (id: string, value: boolean) =>
     setProducts(prev => prev.map(p => p._id === id ? { ...p, forceSoldOut: value } : p));
@@ -456,7 +447,6 @@ export default function Products() {
             )}
             {filtered.map(p => {
               const def = p.variants?.find(v => v.isDefault) || p.variants?.[0];
-              const stock = productStock(p.variants);
               return (
                 <tr key={p._id} className="trow">
                   <td>
@@ -473,7 +463,6 @@ export default function Products() {
                           )}
                         </div>
                         {def && <PriceSummary price={Number(def.price)} offerPrice={Number(def.offerPrice) || 0} />}
-                        <div style={{ fontSize: 11, color: "#7E93B4" }}>Stock: {stock} (internal only)</div>
                       </div>
                     </div>
                   </td>
@@ -571,7 +560,7 @@ export default function Products() {
               <div>
                 <SoldOutSwitch checked={forceSoldOut} onChange={() => setForceSoldOut(v => !v)} />
                 <div style={{ fontSize: 11, color: "#5C7095", marginTop: 4 }}>
-                  ON: Sold Out on the website and can't be added to cart. OFF: available to buy, whatever the stock numbers say.
+                  ON: shown as Sold Out on the website and can't be added to cart. OFF: available to buy.
                 </div>
               </div>
             </div>
@@ -708,24 +697,6 @@ function VariantCard({
             <input className="input" type="number" min="0" value={variant.offerPrice} onChange={e => onUpdate(index, "offerPrice", e.target.value)} placeholder="Optional" />
           </Field>
         </div>
-        <div style={{ flex: "1 1 80px" }}>
-          <Field label="Stock">
-            <input
-              className="input"
-              type="number"
-              min="0"
-              step="1"
-              value={variant.stock}
-              onChange={e => onUpdate(index, "stock", e.target.value)}
-              placeholder="0"
-            />
-          </Field>
-          <div style={{ fontSize: 11, color: "#5C7095", marginTop: 4 }}>
-            {hasSizes
-              ? "Sizes below carry their own stock count."
-              : "Internal count only. Never shown to customers and never makes the product Sold Out."}
-          </div>
-        </div>
       </div>
       <OfferHint price={Number(variant.price)} offerPrice={Number(variant.offerPrice)} />
 
@@ -761,11 +732,7 @@ function VariantCard({
             <button className="btn-sm" type="button" onClick={() => onAddSize(index)}>+ Add Size</button>
           </div>
         </div>
-        {hasSizes ? (
-          <p style={{ fontSize: 11, color: "#5C7095", margin: "0 0 6px" }}>
-            Each size has its own stock (internal only). Every size stays selectable on the website.
-          </p>
-        ) : (
+        {!hasSizes && (
           <p style={{ fontSize: 11, color: "#5C7095", margin: 0 }}>No sizes (best for medical items).</p>
         )}
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -777,15 +744,6 @@ function VariantCard({
                 onChange={e => onUpdateSize(index, si, "size", e.target.value)}
                 placeholder="e.g. M, XL, 42"
                 style={{ flex: 1 }}
-              />
-              <input
-                className="input"
-                type="number"
-                min="0"
-                value={s.stock}
-                onChange={e => onUpdateSize(index, si, "stock", e.target.value)}
-                placeholder="Stock"
-                style={{ width: 80 }}
               />
               <button
                 onClick={() => onRemoveSize(index, si)}
