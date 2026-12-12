@@ -686,6 +686,11 @@ function VariantCard({
         >×</button>
       )}
 
+      <div style={{ fontSize: 12, fontWeight: 700, color: "#E8EFF8", marginBottom: 2 }}>Variant {index + 1}</div>
+      <div style={{ fontSize: 11, color: "#5C7095", marginBottom: 10 }}>
+        Its own price and size, e.g. Medium ₹221, Large ₹232. Shoppers pick it by its size name.
+      </div>
+
       <div style={{ display: "flex", gap: 10, marginBottom: 6, flexWrap: "wrap" }}>
         <div style={{ flex: "1 1 120px" }}>
           <Field label="Actual Price (₹)">
